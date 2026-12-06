@@ -1119,37 +1119,103 @@
         if (ricorda) localStorage.setItem(STORAGE_CFG, JSON.stringify({ apiKey, dbUrl, email }));
         else localStorage.removeItem(STORAGE_CFG);
 
-        session = { apiKey, dbUrl, email, password, idToken: data.idToken, tokenAt: Date.now() };
-        document.getElementById("login-panel").style.display = "none";
-        document.getElementById("app-panel").style.display = "block";
-        if (window.innerWidth < 768) document.getElementById("mobile-nav").style.display = "grid";
-        dirtyFields.clear();
-        caricaStatoBloccoDispositivo();
-        await leggiStatoOra();
-        clearInterval(timerPoll);
-        timerPoll = setInterval(leggiStatoOra, 3500);
+        document.getElementById("cfg-pass").value = "";
+        await entraInAppConSessione({
+          apiKey,
+          dbUrl,
+          email,
+          idToken: data.idToken,
+          refreshToken: data.refreshToken || "",
+          tokenAt: Date.now()
+        });
+        msg.innerText = "";
       } catch (e) { msg.innerText = "Errore di rete durante il login."; }
     }
 
-    function logoutFirebase() {
+    function salvaSessioneLocale(sess) {
+      try {
+        if (!sess) localStorage.removeItem(FIREBASE_SESSION_KEY);
+        else localStorage.setItem(FIREBASE_SESSION_KEY, JSON.stringify({
+          apiKey: sess.apiKey,
+          dbUrl: sess.dbUrl,
+          email: sess.email,
+          idToken: sess.idToken,
+          refreshToken: sess.refreshToken || "",
+          tokenAt: sess.tokenAt || Date.now()
+        }));
+      } catch (e) {}
+    }
+
+    async function entraInAppConSessione(sess) {
+      session = sess;
+      toccaAttivitaUtente();
+      salvaSessioneLocale(session);
+      document.getElementById("login-panel").style.display = "none";
+      document.getElementById("app-panel").style.display = "block";
+      if (window.innerWidth < 768) document.getElementById("mobile-nav").style.display = "grid";
+      dirtyFields.clear();
+      caricaStatoBloccoDispositivo();
+      await leggiStatoOra();
+      clearInterval(timerPoll);
+      timerPoll = setInterval(leggiStatoOra, 3500);
+    }
+
+    function logoutFirebase(motivoMsg = "") {
       clearInterval(timerPoll); session = null; ultimoStato = null;
+      salvaSessioneLocale(null);
       document.getElementById("app-panel").style.display = "none";
       document.getElementById("mobile-nav").style.display = "none";
       document.getElementById("login-panel").style.display = "block";
-      document.getElementById("login-msg").innerText = "";
+      document.getElementById("login-msg").innerText = motivoMsg;
+    }
+
+    async function rinnovaConRefreshToken(sess) {
+      if (!sess || !sess.refreshToken || !sess.apiKey) return null;
+      try {
+        const res = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(sess.apiKey)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(sess.refreshToken)}`
+        });
+        const data = await res.json();
+        if (res.ok && data.id_token) {
+          sess.idToken = data.id_token;
+          if (data.refresh_token) sess.refreshToken = data.refresh_token;
+          sess.tokenAt = Date.now();
+          salvaSessioneLocale(sess);
+          return sess;
+        }
+      } catch (e) {}
+      return null;
     }
 
     async function assicuraToken() {
       if (!session) return false;
       if ((Date.now() - session.tokenAt) < 45 * 60 * 1000) return true;
-      const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(session.apiKey)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: session.email, password: session.password, returnSecureToken: true })
-      });
-      const data = await res.json();
-      if (res.ok && data.idToken) { session.idToken = data.idToken; session.tokenAt = Date.now(); return true; }
-      return false;
+      const rinnovata = await rinnovaConRefreshToken(session);
+      return !!rinnovata;
+    }
+
+    async function ripristinaSessioneFirebase() {
+      try {
+        const raw = localStorage.getItem(FIREBASE_SESSION_KEY);
+        if (!raw) return;
+        const salvata = JSON.parse(raw);
+        if (!salvata || !salvata.refreshToken) return;
+
+        if (isSessioneScadutaPerInattivita()) {
+          salvaSessioneLocale(null);
+          document.getElementById("login-msg").innerText = "Sessione scaduta dopo 10 minuti di inattivita. Rieffettua l'accesso.";
+          return;
+        }
+
+        const rinnovata = await rinnovaConRefreshToken(salvata);
+        if (rinnovata) {
+          await entraInAppConSessione(rinnovata);
+        } else {
+          salvaSessioneLocale(null);
+        }
+      } catch (e) {}
     }
 
     async function leggiStatoOra() {
@@ -1693,16 +1759,23 @@
     setInterval(() => caricaMeteoPosizione(false), 60 * 60 * 1000);
     ["click", "keydown", "touchstart", "scroll", "mousemove"].forEach((ev) => {
       window.addEventListener(ev, () => {
-        if (dispositivoAbilitato) toccaAttivitaUtente();
+        if (session || dispositivoAbilitato) toccaAttivitaUtente();
       }, { passive: true });
     });
 
     setInterval(() => {
-      if (dispositivoAbilitato && haSecondaPasswordImpostata() && isSessioneScadutaPerInattivita()) {
-        bloccaDispositivo();
+      if ((session || dispositivoAbilitato) && isSessioneScadutaPerInattivita()) {
+        if (dispositivoAbilitato && haSecondaPasswordImpostata()) {
+          bloccaDispositivo();
+        }
+        if (session) {
+          logoutFirebase("Sessione chiusa dopo 10 minuti di inattivita.");
+        }
         showToast("Sessione bloccata dopo 10 minuti di inattivita", true);
       }
     }, 15000);
+
+    ripristinaSessioneFirebase();
   </script>
 </body>
 </html>
