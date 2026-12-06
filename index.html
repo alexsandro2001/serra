@@ -1335,7 +1335,9 @@
       homeSnsGrid.innerHTML = sensori.map((s) => `<div class="b-card ${s.guasto ? "warn" : ""}"><div class="b-top"><span class="b-label">${escHtml(s.nome)}</span><span class="chip ${s.guasto ? "warn" : "ok"}" style="padding:3px 8px;font-size:0.68rem;">GPIO ${s.pin}</span></div><div><div class="b-val" style="font-size:1.45rem;">${escHtml(s.valore)}</div><div class="b-sub" style="margin-top:6px;">${s.guasto ? "Lettura anomala" : "Attivo"}</div></div></div>`).join("");
 
       document.getElementById("cnt-sns-extra").innerText = `${sensori.length} / 6`;
-      document.getElementById("sys-sns-list").innerHTML = sensori.length ? sensori.map((s) => `<div class="list-row"><div><strong>${escHtml(s.nome)}</strong> · <span style="color:var(--cyan);font-weight:700;">${escHtml(s.valore)}</span><div class="list-meta">GPIO ${s.pin} · Tipo: ${escHtml(String(s.tipo || "").toUpperCase())}${s.tipo === "pct" ? ` (${s.minRaw}–${s.maxRaw})` : ""}</div></div><div class="mini-btns"><button class="m-btn del" onclick="eliminaSensore(${s.idx})">&#10005;</button></div></div>`).join("") : '<div class="list-meta">Nessun sensore aggiuntivo configurato.</div>';
+      document.getElementById("sys-sns-list").innerHTML = sensori.length
+        ? sensori.map((s) => `<div class="list-row"><div><strong>${escHtml(s.nome)}</strong> · <span style="color:var(--cyan);font-weight:700;">${escHtml(s.valore)}</span><div class="list-meta">GPIO ${s.pin} · Tipo: ${escHtml(String(s.tipo || "").toUpperCase())}${s.tipo === "pct" ? ` (${s.minRaw}–${s.maxRaw})` : ""}</div></div><div class="mini-btns"><button class="m-btn" title="Modifica" onclick="apriModificaSensoreExtra(${s.idx})">&#9998;</button><button class="m-btn del" onclick="eliminaSensore(${s.idx})">&#10005;</button></div></div>`).join("")
+        : '<div class="list-meta">Nessun sensore aggiuntivo configurato.</div>';
 
       const homeBtns = document.getElementById("home-extra-btns");
       homeBtns.innerHTML = bottoni.map((b) => {
@@ -1571,6 +1573,49 @@
       document.getElementById("nuovo-nome").value = ""; document.getElementById("nuovo-pin").value = "";
     }
     function eliminaBottone(idx) { inviaComando({ action: "del-btn", idx: Number(idx) }, "Attuatore rimosso"); }
+
+    let editSnsIdx = null;
+
+    function apriModificaSensoreExtra(idx) {
+      if (richiedeSblocco() || !ultimoStato) return;
+      const s = (ultimoStato.sensoriExtra || []).find((x) => Number(x.idx) === Number(idx));
+      if (!s) return;
+      editSnsIdx = Number(idx);
+      document.getElementById("edit-sns-nome").value = s.nome || "";
+      document.getElementById("edit-sns-pin").value = s.pin ?? 34;
+      document.getElementById("edit-sns-tipo").value = s.tipo || "pct";
+      document.getElementById("edit-sns-min").value = s.minRaw ?? 0;
+      document.getElementById("edit-sns-max").value = s.maxRaw ?? 4095;
+      document.getElementById("edit-sns-modal").classList.add("open");
+    }
+
+    function chiudiModalSns() {
+      editSnsIdx = null;
+      document.getElementById("edit-sns-modal").classList.remove("open");
+    }
+
+    function salvaModificaSensoreExtra() {
+      if (richiedeSblocco() || editSnsIdx === null) return;
+      const nome = document.getElementById("edit-sns-nome").value.trim();
+      const pin = parseInt(document.getElementById("edit-sns-pin").value, 10);
+      const tipo = document.getElementById("edit-sns-tipo").value;
+      const minRaw = parseInt(document.getElementById("edit-sns-min").value, 10);
+      const maxRaw = parseInt(document.getElementById("edit-sns-max").value, 10);
+      if (!nome || isNaN(pin) || pin < 0 || pin > 39) {
+        showToast("Controlla nome e pin GPIO (0-39)", true);
+        return;
+      }
+      inviaComando({
+        action: "edit-sns",
+        idx: editSnsIdx,
+        nome,
+        pin,
+        tipo,
+        minRaw: isNaN(minRaw) ? 0 : minRaw,
+        maxRaw: isNaN(maxRaw) ? 4095 : maxRaw
+      }, `Sensore "${nome}" aggiornato`);
+      chiudiModalSns();
+    }
 
     aggiornaVisibilitaCalibrazione();
     aggiornaBottoneModalitaMeteo(caricaCfgMeteo());
