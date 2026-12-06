@@ -126,7 +126,7 @@ float durataPompa2Min = 2.0f;
 float pausaPompa2Min  = 30.0f;
 unsigned long inizioPompa2Ms = 0;
 unsigned long finePausaPompa2Ms = 0;
-
+bool anomaliaUmidita34 = false;
 
 bool sospensioneNotteAttiva = false, notteAttivaOra = false, carichiSpentiPerNotte = false;
 int  oraInizioNotte = 22, oraFineNotte = 6;
@@ -502,12 +502,18 @@ void aggiornaUmiditaTerreno() {
   }
 }
 int aggiornaUmiditaGpio34() {
-  if (SIMULA_SENSORI) return ultimoUmidita34Pct;
+  if (SIMULA_SENSORI) {
+    anomaliaUmidita34 = false;
+    return ultimoUmidita34Pct;
+  }
 
   for (int i = 0; i < MAX_SENSORI_EXTRA; i++) {
     if (sensoriExtra[i].attivo && sensoriExtra[i].pin == 34 && strcmp(sensoriExtra[i].tipo, "pct") == 0) {
       int rawVal = leggiMediaAnalogica(34, 4);
-      sensoriExtra[i].guastoLettura = (rawVal <= 2 || rawVal >= 4093);
+      bool guasto = (rawVal <= 2 || rawVal >= 4093);
+      sensoriExtra[i].guastoLettura = guasto;
+      anomaliaUmidita34 = guasto;
+      if (guasto) return ultimoUmidita34Pct;
       int pct = calcolaPercentualeCalibrata(rawVal, sensoriExtra[i].minRaw, sensoriExtra[i].maxRaw);
       sensoriExtra[i].ultimoPct = pct;
       ultimoUmidita34Pct = pct;
@@ -516,6 +522,8 @@ int aggiornaUmiditaGpio34() {
   }
 
   int rawFallback = leggiMediaAnalogica(34, 4);
+  anomaliaUmidita34 = (rawFallback <= 2 || rawFallback >= 4093);
+  if (anomaliaUmidita34) return ultimoUmidita34Pct;
   ultimoUmidita34Pct = calcolaPercentualeCalibrata(rawFallback, 4095, 1500);
   return ultimoUmidita34Pct;
 }
@@ -543,6 +551,14 @@ unsigned long getPompa2ResiduaSec() {
 void gestisciPompa2Umidita34() {
   unsigned long adesso = millis();
   int umid34 = aggiornaUmiditaGpio34();
+
+  if (anomaliaUmidita34 && !bypassSicurezzaManuale) {
+    if (pompa2AutoAttiva || statoPompa2) {
+      pompa2AutoAttiva = false;
+      impostaReleUscita(PIN_POMPA2, statoPompa2, false);
+    }
+    return;
+  }
 
   // Consente l'avvio se la Cisterna 2 ha almeno sogliaMinimaC2Cm (10 cm) d'acqua
   bool cisterna2SottoMinimo = (livelloAcqua2Cm < sogliaMinimaC2Cm) || allarmeAcqua2;
