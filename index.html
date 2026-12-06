@@ -689,6 +689,25 @@
           </div>
           <button class="btn-primary" onclick="salvaSoglie()">Salva Soglie Clima</button>
         </div>
+                <div class="panel">
+          <div class="panel-head">
+            <h3 class="panel-title">Pompa 2 · Soglia < 25% (GPIO 34)</h3>
+            <span class="chip ok" style="font-size:0.72rem;" id="p2-badge-34">GPIO 34: --%</span>
+          </div>
+          <p class="panel-desc" id="p2-info-34">Parte per 2.0 min quando l'umidita su GPIO 34 scende sotto il 25%.</p>
+          <div class="form-row">
+            <div class="field">
+              <label for="p2-durata-min">Durata Pompa 2 (min)</label>
+              <input type="number" id="p2-durata-min" class="track-dirty" step="0.5" min="0.1" max="120" value="2.0">
+            </div>
+            <div class="field">
+              <label for="p2-pausa-min">Pausa Tra Cicli (min)</label>
+              <input type="number" id="p2-pausa-min" class="track-dirty" step="1" min="0.5" max="1440" value="30">
+            </div>
+          </div>
+          <button class="btn-primary" onclick="salvaPompa2Cfg()">Salva Tempo Pompa 2</button>
+        </div>
+
 
         <div class="panel">
           <div class="panel-head"><h3 class="panel-title">Sospensione Notturna (NTP)</h3><button id="btn-notte-auto" class="inline-sw" onclick="toggleNotteAuto()"><span id="lbl-notte-auto">OFF</span><span class="switch-pill"></span></button></div>
@@ -1451,6 +1470,14 @@
       setValIfClean("soil-durata-min", Number(data.soilDurataMin ?? 2).toFixed(1));
       setValIfClean("soil-target", Number(data.soilTarget ?? 60).toFixed(0));
       setValIfClean("soil-pausa-ore", Number(data.soilPausaOre ?? 4).toFixed(1));
+      setValIfClean('p2-durata-min', Number(data.p2DurataMin ?? 2).toFixed(1));
+      setValIfClean('p2-pausa-min', Number(data.p2PausaMin ?? 30).toFixed(0));
+      document.getElementById('p2-badge-34').innerText = `GPIO 34: ${Number(data.umidita34 ?? 0)}%`;
+      document.getElementById('p2-info-34').innerText = data.p2AutoAttiva
+        ? `Pompa 2 attiva (<25%): spegnimento tra ${formattaResidua(data.p2ResiduaSec)}.`
+        : (data.p2InPausa
+            ? `In pausa dopo ciclo: prossimo controllo tra ${formattaResidua(data.p2ResiduaSec)}.`
+            : `Parte per ${Number(data.p2DurataMin ?? 2).toFixed(1)} min se GPIO 34 < 25%.`);
       setValIfClean("notte-inizio", Number(data.notteInizio ?? 22));
       setValIfClean("notte-fine", Number(data.notteFine ?? 6));
       setValIfClean("soglia-surriscaldamento", Number(data.sogliaSurriscaldamento ?? 40).toFixed(1));
@@ -1558,6 +1585,18 @@
     function salvaSoglie() {
       clearDirty(["soglia-temp", "soglia-hum"]);
       inviaComando({ action: "set-clima", sogliaTemp: parseFloat(document.getElementById("soglia-temp").value), sogliaHum: parseFloat(document.getElementById("soglia-hum").value) }, "Soglie clima inviate");
+    }
+        async function salvaPompa2Cfg() {
+      if (richiedeSblocco()) return;
+      const dur = parseFloat(document.getElementById('p2-durata-min').value);
+      const pau = parseFloat(document.getElementById('p2-pausa-min').value);
+      if (isNaN(dur) || dur < 0.1 || dur > 120 || isNaN(pau) || pau < 0.5 || pau > 1440) {
+        showToast('Inserisci durata (0.1–120 min) e pausa (0.5–1440 min) valide', true);
+        return;
+      }
+      clearDirty(['p2-durata-min', 'p2-pausa-min']);
+      const d = await api(`/api/pompa2-cfg?durataMin=${dur}&pausaMin=${pau}`);
+      if (d) { aggiornaInterfaccia(d); showToast('Tempo Pompa 2 salvato'); }
     }
     function aggiungiSensore() {
       const nome = document.getElementById("sns-nome").value.trim(), pin = parseInt(document.getElementById("sns-pin").value, 10), tipo = document.getElementById("sns-tipo").value, minRaw = parseInt(document.getElementById("sns-min").value, 10) || 0, maxRaw = parseInt(document.getElementById("sns-max").value, 10) || 4095;
