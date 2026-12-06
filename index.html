@@ -859,6 +859,37 @@
       </div>
     </div>
   </div>
+  <!-- MODALE MODIFICA SENSORE EXTRA -->
+  <div id="edit-sns-modal" class="modal-backdrop" onclick="if(event.target===this)chiudiModalSns()">
+    <div class="modal-card">
+      <h3 style="margin:0 0 10px;">Modifica Sensore Extra</h3>
+      <div class="login-stack">
+        <label>Nome
+          <input id="edit-sns-nome" class="full" type="text" maxlength="28" />
+        </label>
+        <label>Pin GPIO (0-39)
+          <input id="edit-sns-pin" class="full" type="number" min="0" max="39" />
+        </label>
+        <label>Tipo
+          <select id="edit-sns-tipo" class="full">
+            <option value="pct">Analogico (%)</option>
+            <option value="raw">Grezzo (0-4095)</option>
+            <option value="dig">Digitale</option>
+          </select>
+        </label>
+        <label>Min ADC (0%)
+          <input id="edit-sns-min" class="full" type="number" min="0" max="4095" />
+        </label>
+        <label>Max ADC (100%)
+          <input id="edit-sns-max" class="full" type="number" min="0" max="4095" />
+        </label>
+      </div>
+      <div class="form-row" style="margin-top:0;">
+        <button class="primary" onclick="salvaModificaSensoreExtra()">Salva</button>
+        <button onclick="chiudiModalSns()">Annulla</button>
+      </div>
+    </div>
+  </div>
 
   <script>
     const STORAGE_CFG = "serra_remoto_cfg_v1";
