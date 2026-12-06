@@ -923,6 +923,9 @@
     let timerPoll = null;
     let toastTimer = null;
     let dispositivoAbilitato = true;
+    const INACTIVITY_LIMIT_MS = 10 * 60 * 1000; // 10 minuti
+    const LAST_ACTIVE_KEY = 'serra_last_active_v1';
+
     const dirtyFields = new Set();
 
     document.querySelectorAll(".track-dirty").forEach((el) => {
