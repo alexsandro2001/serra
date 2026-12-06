@@ -544,7 +544,10 @@ void gestisciPompa2Umidita34() {
   unsigned long adesso = millis();
   int umid34 = aggiornaUmiditaGpio34();
 
-  if (!automazioniConsentite() || (allarmeAcqua && !bypassSicurezzaManuale)) {
+  // Consente l'avvio se la Cisterna 2 ha almeno sogliaMinimaC2Cm (10 cm) d'acqua
+  bool cisterna2SottoMinimo = (livelloAcqua2Cm < sogliaMinimaC2Cm) || allarmeAcqua2;
+
+  if (!automazioniConsentite() || (cisterna2SottoMinimo && !bypassSicurezzaManuale)) {
     if (pompa2AutoAttiva) {
       pompa2AutoAttiva = false;
       impostaReleUscita(PIN_POMPA2, statoPompa2, false);
@@ -757,11 +760,14 @@ void aggiornaLivelloAcqua() {
   if (livelloAcquaCm < sogliaAltaCm - 1.0f) pompaSpentaManualmente = false;
 
    gestisciPompa2Umidita34();
-
   if ((allarmeAcqua || allarmeMaxC2) && !bypassSicurezzaManuale) {
     if (statoPompa) fermaPompa1();
-    if (allarmeAcqua && statoPompa2) impostaReleUscita(PIN_POMPA2, statoPompa2, false);
   }
+
+  if (allarmeAcqua2 && statoPompa2 && !bypassSicurezzaManuale) {
+    impostaReleUscita(PIN_POMPA2, statoPompa2, false);
+  }
+
 
   if (automazioniConsentite() && !allarmeMaxC2 && !allarmeAcqua &&
       !pompaSpentaManualmente && livelloAcquaCm >= sogliaAltaCm && !statoPompa) {
