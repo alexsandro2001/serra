@@ -924,7 +924,8 @@
     let toastTimer = null;
     let dispositivoAbilitato = true;
     const INACTIVITY_LIMIT_MS = 10 * 60 * 1000; // 10 minuti
-    const LAST_ACTIVE_KEY = 'serra_last_active_v1';
+    const LAST_ACTIVE_KEY = "serra_last_active_v1";
+    const FIREBASE_SESSION_KEY = "serra_fb_session_v1";
 
     const dirtyFields = new Set();
 
@@ -971,14 +972,40 @@
       try { return !!localStorage.getItem(DEVICE_PASS_HASH_KEY); } catch (e) { return false; }
     }
 
-    function caricaStatoBloccoDispositivo() {
+       function toccaAttivitaUtente() {
       try {
-        if (!haSecondaPasswordImpostata()) dispositivoAbilitato = true;
-        else dispositivoAbilitato = (localStorage.getItem(DEVICE_UNLOCK_KEY) !== "0");
-      } catch (e) { dispositivoAbilitato = true; }
-      applicaStatoBloccoDispositivo();
+        localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+      } catch (e) {}
     }
 
+    function isSessioneScadutaPerInattivita() {
+      try {
+        const raw = localStorage.getItem(LAST_ACTIVE_KEY);
+        if (!raw) return false;
+        const ultimaAttivita = Number(raw);
+        if (!ultimaAttivita || isNaN(ultimaAttivita)) return false;
+        return (Date.now() - ultimaAttivita) >= INACTIVITY_LIMIT_MS;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function caricaStatoBloccoDispositivo() {
+      try {
+        if (!haSecondaPasswordImpostata()) {
+          dispositivoAbilitato = true;
+        } else if (isSessioneScadutaPerInattivita()) {
+          dispositivoAbilitato = false;
+          localStorage.setItem(DEVICE_UNLOCK_KEY, "0");
+        } else {
+          dispositivoAbilitato = (localStorage.getItem(DEVICE_UNLOCK_KEY) !== "0");
+        }
+        if (dispositivoAbilitato) toccaAttivitaUtente();
+      } catch (e) {
+        dispositivoAbilitato = true;
+      }
+      applicaStatoBloccoDispositivo();
+    }
     function applicaStatoBloccoDispositivo() {
       const banner = document.getElementById("device-lock-banner");
       const txt = document.getElementById("device-lock-text");
@@ -1664,6 +1691,18 @@
     caricaCfgSalvata();
     caricaMeteoPosizione(false);
     setInterval(() => caricaMeteoPosizione(false), 60 * 60 * 1000);
+    ["click", "keydown", "touchstart", "scroll", "mousemove"].forEach((ev) => {
+      window.addEventListener(ev, () => {
+        if (dispositivoAbilitato) toccaAttivitaUtente();
+      }, { passive: true });
+    });
+
+    setInterval(() => {
+      if (dispositivoAbilitato && haSecondaPasswordImpostata() && isSessioneScadutaPerInattivita()) {
+        bloccaDispositivo();
+        showToast("Sessione bloccata dopo 10 minuti di inattivita", true);
+      }
+    }, 15000);
   </script>
 </body>
 </html>
