@@ -118,6 +118,16 @@ bool  inIrrigazioneSoilAttiva = false, inAttesaRiletturaPostPompa = false, inPau
 float sogliaSoilTargetPct = 60.0f, pausaSoilOre = 4.0f, intervalloLetturaSoilMin = 50.0f, durataPompaSoilMin = 2.0f;
 unsigned long ultimoControlloSoilMs = 0, inizioPompaSoilMs = 0, finePausaSoilMs = 0;
 
+constexpr float SOGLIA_UMIDITA_POMPA2_PCT = 25.0f;
+int   ultimoUmidita34Pct = 0;
+bool  pompa2AutoAttiva = false;
+bool  inPausaPompa2 = false;
+float durataPompa2Min = 2.0f;
+float pausaPompa2Min  = 30.0f;
+unsigned long inizioPompa2Ms = 0;
+unsigned long finePausaPompa2Ms = 0;
+
+
 bool sospensioneNotteAttiva = false, notteAttivaOra = false, carichiSpentiPerNotte = false;
 int  oraInizioNotte = 22, oraFineNotte = 6;
 
@@ -364,6 +374,8 @@ void caricaConfigNvs() {
   sogliaMinimaC2Cm        = prefs.getFloat("c2Min", DEFAULT_C2_MIN);
   sogliaAvvioC2Cm         = prefs.getFloat("c2Avvio", DEFAULT_C2_AVVIO);
   sogliaMassimaC2Cm       = prefs.getFloat("c2Max", DEFAULT_C2_MAX);
+  durataPompa2Min = prefs.getFloat("p2DurMin", 2.0f);
+  pausaPompa2Min  = prefs.getFloat("p2PausaMin", 30.0f);
   prefs.end();
 }
 
@@ -393,6 +405,9 @@ void salvaConfigNvs() {
   prefs.putFloat("c2Min", sogliaMinimaC2Cm);
   prefs.putFloat("c2Avvio", sogliaAvvioC2Cm);
   prefs.putFloat("c2Max", sogliaMassimaC2Cm);
+  prefs.putFloat("p2DurMin", durataPompa2Min);
+  prefs.putFloat("p2PausaMin", pausaPompa2Min);
+
   prefs.end();
 }
 
@@ -484,6 +499,82 @@ void aggiornaUmiditaTerreno() {
       ultimoSoilPct = sensoriExtra[i].ultimoPct = calcolaPercentualeCalibrata(rawVal, sensoriExtra[i].minRaw, sensoriExtra[i].maxRaw);
       return;
     }
+  }
+}
+int aggiornaUmiditaGpio34() {
+  if (SIMULA_SENSORI) return ultimoUmidita34Pct;
+
+  for (int i = 0; i < MAX_SENSORI_EXTRA; i++) {
+    if (sensoriExtra[i].attivo && sensoriExtra[i].pin == 34 && strcmp(sensoriExtra[i].tipo, "pct") == 0) {
+      int rawVal = leggiMediaAnalogica(34, 4);
+      sensoriExtra[i].guastoLettura = (rawVal <= 2 || rawVal >= 4093);
+      int pct = calcolaPercentualeCalibrata(rawVal, sensoriExtra[i].minRaw, sensoriExtra[i].maxRaw);
+      sensoriExtra[i].ultimoPct = pct;
+      ultimoUmidita34Pct = pct;
+      return ultimoUmidita34Pct;
+    }
+  }
+
+  int rawFallback = leggiMediaAnalogica(34, 4);
+  ultimoUmidita34Pct = calcolaPercentualeCalibrata(rawFallback, 4095, 1500);
+  return ultimoUmidita34Pct;
+}
+
+unsigned long getDurataPompa2Ms() {
+  return (unsigned long)(max(0.1f, durataPompa2Min) * 60000.0f);
+}
+
+unsigned long getPausaPompa2Ms() {
+  return (unsigned long)(max(0.5f, pausaPompa2Min) * 60000.0f);
+}
+
+unsigned long getPompa2ResiduaSec() {
+  unsigned long adesso = millis();
+  if (pompa2AutoAttiva && statoPompa2) {
+    unsigned long fine = inizioPompa2Ms + getDurataPompa2Ms();
+    return (adesso >= fine) ? 0UL : (fine - adesso) / 1000UL;
+  }
+  if (inPausaPompa2) {
+    return (adesso >= finePausaPompa2Ms) ? 0UL : (finePausaPompa2Ms - adesso) / 1000UL;
+  }
+  return 0UL;
+}
+
+void gestisciPompa2Umidita34() {
+  unsigned long adesso = millis();
+  int umid34 = aggiornaUmiditaGpio34();
+
+  if (!automazioniConsentite() || (allarmeAcqua && !bypassSicurezzaManuale)) {
+    if (pompa2AutoAttiva) {
+      pompa2AutoAttiva = false;
+      impostaReleUscita(PIN_POMPA2, statoPompa2, false);
+    }
+    return;
+  }
+
+  if (pompa2AutoAttiva) {
+    if (!statoPompa2 || (adesso - inizioPompa2Ms) >= getDurataPompa2Ms()) {
+      pompa2AutoAttiva = false;
+      impostaReleUscita(PIN_POMPA2, statoPompa2, false);
+      inPausaPompa2 = true;
+      finePausaPompa2Ms = adesso + getPausaPompa2Ms();
+    }
+    return;
+  }
+
+  if (inPausaPompa2) {
+    if ((adesso - finePausaPompa2Ms) < 0x80000000UL && adesso >= finePausaPompa2Ms) {
+      inPausaPompa2 = false;
+    } else {
+      return;
+    }
+  }
+
+  if (!statoPompa2 && (float)umid34 < SOGLIA_UMIDITA_POMPA2_PCT) {
+    pompa2AutoAttiva = true;
+    inPausaPompa2 = false;
+    inizioPompa2Ms = adesso;
+    impostaReleUscita(PIN_POMPA2, statoPompa2, true);
   }
 }
 
@@ -665,6 +756,8 @@ void aggiornaLivelloAcqua() {
   allarmeMaxC1 = (livelloAcquaCm >= sogliaMassimaC1Cm);
   if (livelloAcquaCm < sogliaAltaCm - 1.0f) pompaSpentaManualmente = false;
 
+   gestisciPompa2Umidita34();
+
   if ((allarmeAcqua || allarmeMaxC2) && !bypassSicurezzaManuale) {
     if (statoPompa) fermaPompa1();
     if (allarmeAcqua && statoPompa2) impostaReleUscita(PIN_POMPA2, statoPompa2, false);
@@ -730,6 +823,13 @@ String creaJsonStato() {
   j += "\"pompa\":" + String(statoPompa ? "true" : "false") + ",\"pompa2\":" + String(statoPompa2 ? "true" : "false") + ",";
   j += "\"travaso\":" + String(statoPompaTravaso ? "true" : "false") + ",\"autoTravaso\":" + String(travasoAutomatico ? "true" : "false") + ",";
   j += "\"luce\":" + String(statoLuce ? "true" : "false") + ",\"ventola\":" + String(statoVentola ? "true" : "false") + ",";
+  j += "\"umidita34\":" + String(ultimoUmidita34Pct) + ",";
+  j += "\"p2DurataMin\":" + String(durataPompa2Min, 1) + ",";
+  j += "\"p2PausaMin\":" + String(pausaPompa2Min, 1) + ",";
+  j += "\"p2AutoAttiva\":" + String(pompa2AutoAttiva ? "true" : "false") + ",";
+  j += "\"p2InPausa\":" + String(inPausaPompa2 ? "true" : "false") + ",";
+  j += "\"p2ResiduaSec\":" + String(getPompa2ResiduaSec()) + ",";
+
 
   j += "\"sensoriExtra\":[";
   bool first = true;
@@ -902,6 +1002,18 @@ void handleSoilCfg() {
   } else {
     gestisciIrrigazioneTerreno();
   }
+  sendJson();
+}
+void handlePompa2Cfg() {
+  if (server.hasArg("durataMin")) {
+    float dm = server.arg("durataMin").toFloat();
+    if (dm >= 0.1f && dm <= 120.0f) durataPompa2Min = dm;
+  }
+  if (server.hasArg("pausaMin")) {
+    float pm = server.arg("pausaMin").toFloat();
+    if (pm >= 0.5f && pm <= 1440.0f) pausaPompa2Min = pm;
+  }
+  salvaConfigNvs();
   sendJson();
 }
 
@@ -1151,7 +1263,19 @@ void applicaComandoRemotoEsteso(JsonObjectConst cmdObj) {
       if (pompaAutoTerrenoAttiva || inIrrigazioneSoilAttiva) fermaPompa1();
     }
     salvaConfigNvs(); gestisciIrrigazioneTerreno();
-  } else if (action == "set-notte") {
+  }else if (action == "set-pompa2") {
+    if (cmdObj["p2DurataMin"].is<float>() || cmdObj["p2DurataMin"].is<int>()) {
+      float dm = cmdObj["p2DurataMin"].as<float>();
+      if (dm >= 0.1f && dm <= 120.0f) durataPompa2Min = dm;
+    }
+    if (cmdObj["p2PausaMin"].is<float>() || cmdObj["p2PausaMin"].is<int>()) {
+      float pm = cmdObj["p2PausaMin"].as<float>();
+      if (pm >= 0.5f && pm <= 1440.0f) pausaPompa2Min = pm;
+    }
+    salvaConfigNvs();
+  }
+
+   else if (action == "set-notte") {
     if (cmdObj["notteAuto"].is<bool>()) sospensioneNotteAttiva = cmdObj["notteAuto"].as<bool>();
     if (cmdObj["notteInizio"].is<int>()) oraInizioNotte = constrain(cmdObj["notteInizio"].as<int>(), 0, 23);
     if (cmdObj["notteFine"].is<int>())   oraFineNotte   = constrain(cmdObj["notteFine"].as<int>(),   0, 23);
@@ -3427,17 +3551,15 @@ void loop() {
   }
 
   gestisciFirebaseSync();
-
-  if (WiFi.status() != WL_CONNECTED) {
-  Serial.println("Firebase skip: WiFi non connesso");
-  return;
-}
-
   if ((ora - ultimoControlloMs) >= CONTROLLO_MS) {
     ultimoControlloMs = ora;
     aggiornaBatteriaAusiliaria();
     aggiornaStatoNotte();
     aggiornaClimaEVentola();
     aggiornaLivelloAcqua();
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+  Serial.println("Firebase skip: WiFi non connesso");
+  return;
   }
 }
